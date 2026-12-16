@@ -1,4 +1,4 @@
-var CACHE = "dbd-guide-v4";
+var CACHE = "dbd-guide-v5";
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
@@ -6,8 +6,14 @@ self.addEventListener("install", function (event) {
       return cache.addAll([
         "index.html",
         "css/app.css",
+        "css/tactics.css",
         "js/app.js",
         "js/data.js",
+        "js/data-killers.js",
+        "js/data-survivors.js",
+        "js/data-perks.js",
+        "js/data-synergy.js",
+        "js/tactics.js",
         "js/qrcode.js",
         "manifest.webmanifest"
       ]);

@@ -123,6 +123,7 @@
   };
 
   var browser = document.getElementById("browser");
+  var tacticsRoot = document.getElementById("tactics-root");
   var basics = document.getElementById("basics");
   var q = document.getElementById("q");
   var lanbox = document.getElementById("lanbox");
@@ -442,7 +443,7 @@
     location.hash = "#/map/" + encodeURIComponent(id);
   }
   function setPageMode(mode) {
-    document.body.classList.remove("is-list", "is-detail", "is-basics", "is-focus");
+    document.body.classList.remove("is-list", "is-detail", "is-basics", "is-focus", "is-tactics");
     document.body.classList.add("is-" + mode);
   }
   function closePopovers() {
@@ -499,6 +500,7 @@
     pinMode = false;
     clearGesture();
     setPageMode("list");
+    if (tacticsRoot) tacticsRoot.hidden = true;
     basics.hidden = true;
     browser.hidden = false;
     setNav("maps");
@@ -1180,6 +1182,7 @@
     closePopovers();
     setPageMode("detail");
     viewDirty = false;
+    if (tacticsRoot) tacticsRoot.hidden = true;
     basics.hidden = true;
     browser.hidden = false;
     setNav("maps");
@@ -1460,21 +1463,28 @@
     });
   }
   function refreshAfterStore() {
+    var h = location.hash || "#/";
     if (current && document.getElementById("pin-list")) {
       paintDetailActs();
       refreshPins();
-    } else if (location.hash.indexOf("#/basics") !== 0) {
+    } else if (h.indexOf("#/roster") === 0 || h.indexOf("#/roulette") === 0 || h.indexOf("#/qte") === 0) {
+      route();
+    } else if (h.indexOf("#/basics") !== 0) {
       renderList();
     }
   }
   function paintData() {
     databox.innerHTML =
-      "<p>收藏、认熟和地图标记都在这台浏览器里。导入会用文件里的内容覆盖这里的收藏、认熟和标记。</p>" +
+      "<p>收藏、认熟、地图标记、已拥有 DLC 与自建配装都在这台浏览器里。导入会覆盖当前浏览器里的数据。</p>" +
       '<p><button type="button" id="export-btn">导出备份</button> <button type="button" id="import-btn">导入备份</button></p>' +
       '<input id="import-file" type="file" accept="application/json,.json" hidden>' +
       '<p class="meta" id="data-status"></p>';
     document.getElementById("export-btn").addEventListener("click", function () {
-      var blob = new Blob([JSON.stringify(store, null, 2)], { type: "application/json" });
+      var payload = { v: store.v, fav: store.fav, mark: store.mark, notes: store.notes };
+      if (window.DBD_TACTICS_UI && typeof window.DBD_TACTICS_UI.exportData === "function") {
+        payload.tactics = window.DBD_TACTICS_UI.exportData();
+      }
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "dbd-map-guide-backup.json";
@@ -1494,8 +1504,12 @@
       reader.onload = function () {
         var status = document.getElementById("data-status");
         try {
-          store = sanitizeStore(JSON.parse(String(reader.result || "")));
+          var parsed = JSON.parse(String(reader.result || ""));
+          store = sanitizeStore(parsed);
           saveStore();
+          if (parsed && parsed.tactics && window.DBD_TACTICS_UI && typeof window.DBD_TACTICS_UI.importData === "function") {
+            window.DBD_TACTICS_UI.importData(parsed.tactics);
+          }
           if (status) status.textContent = "已导入。收藏 " + Object.keys(store.fav).length + " 张，标记 " + countAllNotes() + " 条。";
           refreshAfterStore();
         } catch (err) {
@@ -1515,14 +1529,44 @@
     closePopovers();
     setPageMode("basics");
     browser.hidden = true;
+    if (tacticsRoot) tacticsRoot.hidden = true;
     basics.hidden = false;
     setNav("basics");
     hideSuggest();
     window.scrollTo(0, 0);
   }
+  function showTactics(which) {
+    current = null;
+    pinMode = false;
+    clearGesture();
+    closePopovers();
+    setPageMode("tactics");
+    browser.hidden = true;
+    basics.hidden = true;
+    if (tacticsRoot) {
+      tacticsRoot.hidden = false;
+      if (window.DBD_TACTICS_UI && typeof window.DBD_TACTICS_UI.mount === "function") {
+        window.DBD_TACTICS_UI.mount(which, tacticsRoot);
+      } else {
+        tacticsRoot.innerHTML = '<div class="tac-panel"><p>战术模块未加载。</p></div>';
+      }
+    }
+    setNav(which);
+    hideSuggest();
+    window.scrollTo(0, 0);
+  }
   function setNav(which) {
-    document.getElementById("goto-maps").setAttribute("aria-pressed", which === "maps" ? "true" : "false");
-    document.getElementById("goto-basics").setAttribute("aria-pressed", which === "basics" ? "true" : "false");
+    var navMap = {
+      maps: "goto-maps",
+      roster: "goto-roster",
+      roulette: "goto-roulette",
+      qte: "goto-qte",
+      basics: "goto-basics"
+    };
+    Object.keys(navMap).forEach(function (k) {
+      var el = document.getElementById(navMap[k]);
+      if (el) el.setAttribute("aria-pressed", which === k ? "true" : "false");
+    });
   }
   function syncHead() {
     var header = document.querySelector("header");
@@ -1531,7 +1575,10 @@
   function route() {
     var fromDetail = !!current;
     var h = location.hash || "#/";
-    if (h.indexOf("#/basics") === 0) showBasics();
+    if (h.indexOf("#/roster") === 0) showTactics("roster");
+    else if (h.indexOf("#/roulette") === 0) showTactics("roulette");
+    else if (h.indexOf("#/qte") === 0) showTactics("qte");
+    else if (h.indexOf("#/basics") === 0) showBasics();
     else if (h.indexOf("#/map/") === 0) {
       var id = decodeURIComponent(h.slice(6));
       var map = mapById(id);
@@ -1585,6 +1632,9 @@
     else renderList();
   });
   document.getElementById("goto-maps").addEventListener("click", function () { location.hash = "#/"; });
+  document.getElementById("goto-roster").addEventListener("click", function () { location.hash = "#/roster"; });
+  document.getElementById("goto-roulette").addEventListener("click", function () { location.hash = "#/roulette"; });
+  document.getElementById("goto-qte").addEventListener("click", function () { location.hash = "#/qte"; });
   document.getElementById("goto-basics").addEventListener("click", function () { location.hash = "#/basics"; });
   function renderLanBox(title, urls) {
     var html = "<p>" + esc(title) + "</p>";
@@ -1692,7 +1742,12 @@
 
   function allUrls() {
     var seen = {};
-    var list = ["index.html", "css/app.css", "js/app.js", "js/data.js", "js/qrcode.js", "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png"];
+    var list = [
+      "index.html", "css/app.css", "css/tactics.css",
+      "js/app.js", "js/data.js", "js/data-killers.js", "js/data-survivors.js",
+      "js/data-perks.js", "js/data-synergy.js", "js/tactics.js", "js/qrcode.js",
+      "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png"
+    ];
     DBD.maps.forEach(function (map) {
       map.views.forEach(function (view) {
         if (view.src && !seen[view.src]) {

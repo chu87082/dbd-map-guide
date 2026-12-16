@@ -4,23 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#12100f">
-  <meta name="description" content="黎明杀机（Dead by Daylight）新手向离线地图速查工具：2026 标准报点图、等距立体图、官方平面、逃生者/杀手分层视图、自定义打标与手机副屏。">
-  <title>黎明杀机地图速查</title>
+  <meta name="description" content="黎明杀机（Dead by Daylight）离线战术手账：2026 标准报点图、全人类与屠夫技能联动图谱、锁槽智能轮盘与自定义打标。">
+  <title>黎明杀机迷雾战术手账</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%2312100f' width='16' height='16'/%3E%3Crect fill='%238c3333' x='4' y='4' width='8' height='8'/%3E%3C/svg%3E">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/tactics.css">
 </head>
 <body>
   <header>
     <div class="top">
       <div>
-        <h1><a href="#/" class="brand">地图速查</a></h1>
+        <h1><a href="#/" class="brand">迷雾战术手账</a></h1>
         <p class="sub">排位现役 45 张，另有 1 张只在 2v8，1 张已下架。每张图下面写着当前这张的来源和日期。</p>
       </div>
       <div class="tools">
         <button type="button" id="goto-maps" aria-pressed="true">地图</button>
-        <button type="button" id="goto-basics">认路速成</button>
+        <button type="button" id="goto-roster" aria-pressed="false">人类 &amp; 屠夫</button>
+        <button type="button" id="goto-roulette" aria-pressed="false">配装 &amp; 轮盘</button>
+        <button type="button" id="goto-qte" aria-pressed="false">练 QTE<span class="badge-soon">二期</span></button>
+        <span class="nav-sep" aria-hidden="true"></span>
+        <button type="button" id="goto-basics" aria-pressed="false">认路速成</button>
         <button type="button" id="lan-btn" aria-expanded="false">给手机看</button>
         <button type="button" id="data-btn" aria-expanded="false">备份</button>
       </div>
@@ -47,6 +52,7 @@
   </header>
   <main>
     <div id="browser"></div>
+    <section id="tactics-root" hidden></section>
     <section id="basics" hidden>
       <h2>认路速成</h2>
       <p>下面这些图是结构示意，不是某一张地图的实拍。具体平面在各地图页里。</p>
@@ -164,6 +170,11 @@
   </main>
   <script src="js/qrcode.js"></script>
   <script src="js/data.js"></script>
+  <script src="js/data-killers.js"></script>
+  <script src="js/data-survivors.js"></script>
+  <script src="js/data-perks.js"></script>
+  <script src="js/data-synergy.js"></script>
+  <script src="js/tactics.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
