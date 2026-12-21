@@ -19,6 +19,12 @@
   var pinMode = false;
   var pinCat = "pallet";
   var selectedPin = "";
+  var pinSize = "m";
+  var compareOn = false;
+  var compareIndex = -1;
+  var pendingPairId = "";
+  var alignPairs = [];
+  var stageB = { scale: 1, panX: 0, panY: 0 };
   var role = "all";
   var layerOn = {};
   var listScrollY = 0;
@@ -134,17 +140,22 @@
     try {
       var raw = JSON.parse(localStorage.getItem(storeKey) || "{}");
       return {
-        v: 2,
+        v: 3,
         fav: raw.fav || {},
         mark: raw.mark || {},
         notes: raw.notes || {}
       };
     } catch (e) {
-      return { v: 2, fav: {}, mark: {}, notes: {} };
+      return { v: 3, fav: {}, mark: {}, notes: {} };
     }
   }
   var store = loadStore();
   try { role = localStorage.getItem("dbd-role") || "all"; } catch (e) { role = "all"; }
+  try { pinSize = localStorage.getItem("dbd-pin-size") || ""; } catch (e) { pinSize = ""; }
+  if (pinSize !== "s" && pinSize !== "m" && pinSize !== "l") {
+    pinSize = window.matchMedia && window.matchMedia("(max-width: 899px)").matches ? "l" : "m";
+  }
+  applyPinSize();
   if (!ROLE_ON[role] && role !== "all") role = "all";
   CATS.forEach(function (cat) { layerOn[cat.id] = true; });
 
@@ -224,7 +235,7 @@
   attachVariants();
 
   function saveStore() {
-    store.v = 2;
+    store.v = 3;
     localStorage.setItem(storeKey, JSON.stringify(store));
   }
   function mapById(id) {
@@ -247,6 +258,74 @@
   }
   function viewKey(v) {
     return [v.set || "", v.g || "", v.variant || "", v.t || "", v.src || ""].join("|");
+  }
+  function applyPinSize() {
+    var px = pinSize === "s" ? "22px" : pinSize === "l" ? "40px" : "30px";
+    document.documentElement.style.setProperty("--pin-size", px);
+  }
+  function setPinSize(next) {
+    if (next !== "s" && next !== "m" && next !== "l") next = "m";
+    pinSize = next;
+    try { localStorage.setItem("dbd-pin-size", pinSize); } catch (e) {}
+    applyPinSize();
+    document.querySelectorAll("[data-pin-size]").forEach(function (btn) {
+      btn.setAttribute("aria-pressed", btn.getAttribute("data-pin-size") === pinSize ? "true" : "false");
+    });
+  }
+  function pinIcon(cat) {
+    var paths = {
+      gen: '<circle cx="12" cy="12" r="7"/><path d="M12 7v5l3 2"/>',
+      pallet: '<path d="M5 8h14M5 12h14M5 16h14M7 6v12M17 6v12"/>',
+      window: '<rect x="6" y="5" width="12" height="14"/><path d="M12 5v14M6 12h12"/>',
+      hatch: '<rect x="5" y="8" width="14" height="9"/><path d="M8 8V6h8v2"/>',
+      totem: '<path d="M12 4l3 5H9l3-5zM8 11h8v3H8zM10 14v6h4v-6"/>',
+      hook: '<path d="M12 4v8a4 4 0 1 0 4 4"/><path d="M9 4h6"/>',
+      basement: '<path d="M5 18h14M7 18V9l5-4 5 4v9M10 18v-5h4v5"/>',
+      gate: '<path d="M5 19V7h6v12M13 19V7h6v12M5 12h6M13 12h6"/>',
+      landmark: '<path d="M7 20V5h9l-2 3 2 3H7"/>'
+    };
+    var d = paths[cat] || paths.landmark;
+    return '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="var(--swatch, #f3ece7)" stroke="#12100f" stroke-width="1.4"/><g fill="none" stroke="#12100f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + d + "</g></svg>";
+  }
+  function mapHasSplitFloors(map) {
+    return map.views.some(function (v) {
+      return /1F|2F|Floor|上层|下层|地面|地牢/.test(v.t || "");
+    });
+  }
+  function floorKey(map, v) {
+    var t = String(v.t || "");
+    if (/地牢/.test(t)) return "dungeon";
+    if (/地面/.test(t)) return "ground";
+    if (/Floor -1|下层/.test(t)) return "lower";
+    if (/2F|Floor 2|楼上/.test(t)) return "upper";
+    if (/1F|Floor 1|Floor 0|上层/.test(t)) return /Floor 0|上层/.test(t) ? "upper" : "lower";
+    if (mapHasSplitFloors(map)) {
+      if (map.id === "midwich" || map.id.indexOf("rpd") === 0) return "lower";
+      if (map.id === "forgotten-ruins") return "ground";
+      return "whole";
+    }
+    return "main";
+  }
+  function syncGroup(map, v) {
+    return (v.variant || "I") + "|" + floorKey(map, v);
+  }
+  function viewByKey(map, key) {
+    for (var i = 0; i < map.views.length; i++) if (viewKey(map.views[i]) === key) return map.views[i];
+    return null;
+  }
+  function pairIndexFor(map, idx) {
+    var v = map.views[idx];
+    var group = syncGroup(map, v);
+    var wantIso = v.set !== "iso";
+    var fallback = -1;
+    for (var i = 0; i < map.views.length; i++) {
+      if (i === idx) continue;
+      if (syncGroup(map, map.views[i]) !== group) continue;
+      if (fallback < 0) fallback = i;
+      if (wantIso && map.views[i].set === "iso") return i;
+      if (!wantIso && map.views[i].set !== "iso") return i;
+    }
+    return fallback;
   }
   function esc(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -445,6 +524,9 @@
   function setPageMode(mode) {
     document.body.classList.remove("is-list", "is-detail", "is-basics", "is-focus", "is-tactics");
     document.body.classList.add("is-" + mode);
+    if (mode !== "tactics" && window.DBD_QTE && typeof window.DBD_QTE.unmount === "function") {
+      window.DBD_QTE.unmount();
+    }
   }
   function closePopovers() {
     var changed = false;
@@ -648,8 +730,123 @@
   }
   function notesForView() {
     if (!current) return [];
-    var key = viewKey(current.views[viewIndex]);
-    return notesForMap(current.id).filter(function (note) { return note.key === key; });
+    var view = current.views[viewIndex];
+    var key = viewKey(view);
+    var group = syncGroup(current, view);
+    return notesForMap(current.id).filter(function (note) {
+      if (note.group) return note.group === group;
+      return note.key === key;
+    });
+  }
+  function spotOn(note, key) {
+    if (note.spots && note.spots[key]) return note.spots[key];
+    if (note.key === key && isFinite(note.x) && isFinite(note.y)) return { x: note.x, y: note.y, manual: true };
+    return null;
+  }
+  function ensureSpots(note) {
+    if (!note.spots || typeof note.spots !== "object") note.spots = {};
+    if (note.key && !note.spots[note.key] && isFinite(note.x) && isFinite(note.y)) {
+      note.spots[note.key] = { x: note.x, y: note.y, manual: true };
+    }
+    return note.spots;
+  }
+  function alignStore() {
+    try { return JSON.parse(localStorage.getItem("dbd-pin-align") || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveAlign(data) {
+    try { localStorage.setItem("dbd-pin-align", JSON.stringify(data)); } catch (e) {}
+  }
+  function alignKey(mapId, group, fromKey, toKey) {
+    return [mapId, group, fromKey, toKey].join("||");
+  }
+  function solveAffine(pairs) {
+    if (!pairs || pairs.length < 3) return null;
+    var p = pairs.slice(0, 3);
+    var m = [
+      [p[0].x1, p[0].y1, 1],
+      [p[1].x1, p[1].y1, 1],
+      [p[2].x1, p[2].y1, 1]
+    ];
+    function solve(col) {
+      var a = m.map(function (row, i) { return row.concat([col[i]]); });
+      for (var i = 0; i < 3; i++) {
+        var piv = i;
+        for (var r = i + 1; r < 3; r++) if (Math.abs(a[r][i]) > Math.abs(a[piv][i])) piv = r;
+        if (Math.abs(a[piv][i]) < 1e-8) return null;
+        var tmp = a[i]; a[i] = a[piv]; a[piv] = tmp;
+        var div = a[i][i];
+        for (var c = i; c < 4; c++) a[i][c] /= div;
+        for (var r2 = 0; r2 < 3; r2++) {
+          if (r2 === i) continue;
+          var f = a[r2][i];
+          for (var c2 = i; c2 < 4; c2++) a[r2][c2] -= f * a[i][c2];
+        }
+      }
+      return [a[0][3], a[1][3], a[2][3]];
+    }
+    var xs = solve([p[0].x2, p[1].x2, p[2].x2]);
+    var ys = solve([p[0].y2, p[1].y2, p[2].y2]);
+    if (!xs || !ys) return null;
+    return { a: xs[0], b: xs[1], c: xs[2], d: ys[0], e: ys[1], f: ys[2] };
+  }
+  function applyAffine(t, x, y) {
+    return {
+      x: clamp01(t.a * x + t.b * y + t.c),
+      y: clamp01(t.d * x + t.e * y + t.f)
+    };
+  }
+  function rememberPair(mapId, group, keyA, keyB, ax, ay, bx, by) {
+    var data = alignStore();
+    var k = alignKey(mapId, group, keyA, keyB);
+    var list = Array.isArray(data[k]) ? data[k] : [];
+    list.push({ x1: ax, y1: ay, x2: bx, y2: by });
+    if (list.length > 8) list = list.slice(-8);
+    data[k] = list;
+    var rev = alignKey(mapId, group, keyB, keyA);
+    var back = Array.isArray(data[rev]) ? data[rev] : [];
+    back.push({ x1: bx, y1: by, x2: ax, y2: ay });
+    if (back.length > 8) back = back.slice(-8);
+    data[rev] = back;
+    saveAlign(data);
+  }
+  function projectSpot(map, fromKey, toKey, x, y) {
+    var fromView = viewByKey(map, fromKey);
+    var toView = viewByKey(map, toKey);
+    if (!fromView || !toView) return null;
+    var group = syncGroup(map, fromView);
+    if (group !== syncGroup(map, toView)) return null;
+    var data = alignStore();
+    var pairs = data[alignKey(map.id, group, fromKey, toKey)];
+    var t = solveAffine(pairs);
+    if (!t) return null;
+    var pt = applyAffine(t, x, y);
+    return { x: Math.round(pt.x * 10000) / 10000, y: Math.round(pt.y * 10000) / 10000, manual: false };
+  }
+  function fillProjectedSpots(note) {
+    if (!current) return;
+    var spots = ensureSpots(note);
+    var keys = Object.keys(spots);
+    if (!keys.length) return;
+    var group = note.group;
+    current.views.forEach(function (view) {
+      var key = viewKey(view);
+      if (spots[key] && spots[key].manual) return;
+      if (group && syncGroup(current, view) !== group) return;
+      for (var i = 0; i < keys.length; i++) {
+        var src = spots[keys[i]];
+        if (!src) continue;
+        var projected = projectSpot(current, keys[i], key, src.x, src.y);
+        if (projected) {
+          spots[key] = projected;
+          return;
+        }
+      }
+    });
+  }
+  function pairedCount(map, group, keyA, keyB) {
+    var data = alignStore();
+    var list = data[alignKey(map.id, group, keyA, keyB)];
+    return Array.isArray(list) ? list.length : 0;
   }
   function findNote(id) {
     var list = current ? notesForMap(current.id) : [];
@@ -664,7 +861,7 @@
     return n;
   }
   function sanitizeStore(raw) {
-    var next = { v: 2, fav: {}, mark: {}, notes: {} };
+    var next = { v: 3, fav: {}, mark: {}, notes: {} };
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("bad");
     if (raw.fav && typeof raw.fav === "object") {
       Object.keys(raw.fav).forEach(function (id) {
@@ -684,19 +881,42 @@
           if (!note || typeof note !== "object") return null;
           var x = Number(note.x);
           var y = Number(note.y);
-          if (!isFinite(x) || !isFinite(y)) return null;
-          if (x > 1 && x <= 100) x = x / 100;
-          if (y > 1 && y <= 100) y = y / 100;
-          if (x < 0 || y < 0 || x > 1 || y > 1) return null;
+          if (isFinite(x) && x > 1 && x <= 100) x = x / 100;
+          if (isFinite(y) && y > 1 && y <= 100) y = y / 100;
           if (!knownCat(note.cat)) return null;
           var key = String(note.key || "");
           var nid = String(note.id || "");
-          if (!key || key.length > 400 || !nid || nid.length > 40) return null;
+          if (!nid || nid.length > 40) return null;
+          var spots = {};
+          if (note.spots && typeof note.spots === "object") {
+            Object.keys(note.spots).slice(0, 12).forEach(function (spotKey) {
+              var spot = note.spots[spotKey];
+              if (!spot || typeof spot !== "object") return;
+              var sx = Number(spot.x);
+              var sy = Number(spot.y);
+              if (!isFinite(sx) || !isFinite(sy) || sx < 0 || sy < 0 || sx > 1 || sy > 1) return;
+              if (!spotKey || spotKey.length > 400) return;
+              spots[spotKey] = {
+                x: Math.round(sx * 10000) / 10000,
+                y: Math.round(sy * 10000) / 10000,
+                manual: spot.manual !== false
+              };
+            });
+          }
+          if (key && isFinite(x) && isFinite(y) && x >= 0 && y >= 0 && x <= 1 && y <= 1 && !spots[key]) {
+            spots[key] = { x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000, manual: true };
+          }
+          var spotKeys = Object.keys(spots);
+          if (!spotKeys.length) return null;
+          if (!key) key = spotKeys[0];
+          var primary = spots[key] || spots[spotKeys[0]];
           return {
             id: nid,
             key: key,
-            x: Math.round(x * 10000) / 10000,
-            y: Math.round(y * 10000) / 10000,
+            group: String(note.group || "").slice(0, 40),
+            x: primary.x,
+            y: primary.y,
+            spots: spots,
             cat: note.cat,
             text: String(note.text || "").slice(0, 200)
           };
@@ -887,7 +1107,7 @@
     document.querySelectorAll("#layers button").forEach(function (btn) {
       var cat = btn.getAttribute("data-layer");
       btn.setAttribute("aria-pressed", layerOn[cat] ? "true" : "false");
-      btn.innerHTML = '<i class="swatch" data-cat="' + cat + '"></i>' + esc(catLabel(cat)) + (counts[cat] ? " " + counts[cat] : "");
+      btn.innerHTML = '<i class="pin-mini" data-cat="' + cat + '">' + pinIcon(cat) + "</i>" + esc(catLabel(cat)) + (counts[cat] ? " " + counts[cat] : "");
     });
     document.querySelectorAll("#roles button").forEach(function (btn) {
       btn.setAttribute("aria-pressed", btn.getAttribute("data-role") === role ? "true" : "false");
@@ -925,8 +1145,31 @@
     if (btn) {
       btn.classList.remove("danger-confirm");
       btn.removeAttribute("data-confirm");
-      btn.textContent = "清空此视图标记";
+      btn.textContent = "清空此图标记";
     }
+  }
+  function paintPinBox(box, key) {
+    if (!box || !current) return;
+    box.innerHTML = "";
+    notesForView().forEach(function (note) {
+      if (!layerOn[note.cat]) return;
+      fillProjectedSpots(note);
+      var spot = spotOn(note, key);
+      if (!spot) return;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pin" + (note.id === selectedPin ? " on" : "") + (spot.manual === false ? " pending" : "");
+      btn.setAttribute("data-cat", note.cat);
+      btn.setAttribute("data-id", note.id);
+      btn.style.left = (spot.x * 100) + "%";
+      btn.style.top = (spot.y * 100) + "%";
+      btn.setAttribute("aria-label", catLabel(note.cat) + (note.text ? " " + note.text : ""));
+      btn.innerHTML = pinIcon(note.cat);
+      var tag = document.createElement("span");
+      tag.textContent = note.text || catLabel(note.cat);
+      btn.appendChild(tag);
+      box.appendChild(btn);
+    });
   }
   function refreshPins(focusSelected) {
     var box = document.getElementById("pins");
@@ -935,31 +1178,23 @@
     if (!box || !list || !current) return;
     resetClearConfirm();
     var notes = notesForView();
+    var key = viewKey(current.views[viewIndex]);
     if (selectedPin && !notes.some(function (note) { return note.id === selectedPin; })) selectedPin = "";
-    box.innerHTML = "";
-    notes.forEach(function (note) {
-      if (!layerOn[note.cat]) return;
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "pin" + (note.id === selectedPin ? " on" : "");
-      btn.setAttribute("data-cat", note.cat);
-      btn.setAttribute("data-id", note.id);
-      btn.style.left = (note.x * 100) + "%";
-      btn.style.top = (note.y * 100) + "%";
-      btn.setAttribute("aria-label", catLabel(note.cat) + (note.text ? " " + note.text : ""));
-      var tag = document.createElement("span");
-      tag.textContent = note.text || catLabel(note.cat);
-      btn.appendChild(tag);
-      box.appendChild(btn);
-    });
+    paintPinBox(box, key);
+    var boxB = document.getElementById("pins-b");
+    if (boxB && compareOn && compareIndex >= 0) paintPinBox(boxB, viewKey(current.views[compareIndex]));
     if (clearBtn) clearBtn.hidden = !notes.length;
     if (!notes.length) {
-      list.innerHTML = '<p class="meta">这张视图还没有标记。点地图下方「打标」后在图上点击即可添加。</p>';
+      list.innerHTML = '<p class="meta">这张图还没有标记。点「打标」后在平面图或立体图上点击。同一位置在另一张图上点一次，之后就会自动同步。</p>';
     } else {
       list.innerHTML = notes.map(function (note) {
+        var spots = ensureSpots(note);
+        var otherSpot = compareIndex >= 0 ? spotOn(note, viewKey(current.views[compareIndex])) : null;
+        var syncText = compareIndex < 0 ? "" : (!otherSpot ? " · 待在对照图上点同一位置" : (otherSpot.manual === false ? " · 已按对齐估算，可拖动校正" : " · 已同步"));
         return '<div class="pin-row' + (note.id === selectedPin ? " on" : "") + '" data-row="' + esc(note.id) + '">' +
-          '<i class="swatch" data-cat="' + esc(note.cat) + '"></i>' +
+          '<i class="pin-mini" data-cat="' + esc(note.cat) + '">' + pinIcon(note.cat) + "</i>" +
           '<input type="text" maxlength="200" data-note="' + esc(note.id) + '" value="' + esc(note.text) + '" placeholder="' + esc(catLabel(note.cat)) + '（可填备注）" aria-label="' + esc(catLabel(note.cat)) + '标记">' +
+          '<span class="meta">' + esc(syncText) + "</span>" +
           '<button type="button" data-del="' + esc(note.id) + '">删除</button></div>';
       }).join("");
       list.querySelectorAll("input").forEach(function (input) {
@@ -971,10 +1206,11 @@
           if (!note) return;
           note.text = input.value.slice(0, 200);
           saveStore();
-          var span = document.querySelector('.pin[data-id="' + note.id + '"] span');
-          var pin = document.querySelector('.pin[data-id="' + note.id + '"]');
-          if (span) span.textContent = note.text || catLabel(note.cat);
-          if (pin) pin.setAttribute("aria-label", catLabel(note.cat) + (note.text ? " " + note.text : ""));
+          document.querySelectorAll('.pin[data-id="' + note.id + '"]').forEach(function (pin) {
+            var span = pin.querySelector("span");
+            if (span) span.textContent = note.text || catLabel(note.cat);
+            pin.setAttribute("aria-label", catLabel(note.cat) + (note.text ? " " + note.text : ""));
+          });
         });
       });
       list.querySelectorAll("[data-del]").forEach(function (btn) {
@@ -982,6 +1218,7 @@
       });
     }
     syncLayers();
+    updatePinHint();
     if (focusSelected && selectedPin) {
       var selected = list.querySelector('[data-note="' + selectedPin + '"]');
       if (selected) safeFocus(selected);
@@ -1018,21 +1255,80 @@
     syncPinCatButtons();
     updatePinHint();
   }
-  function addPin(point) {
+  function placeSpot(note, key, point, manual) {
+    var spots = ensureSpots(note);
+    spots[key] = {
+      x: Math.round(point.x * 10000) / 10000,
+      y: Math.round(point.y * 10000) / 10000,
+      manual: manual !== false
+    };
+    note.key = note.key || key;
+    if (note.key === key) {
+      note.x = spots[key].x;
+      note.y = spots[key].y;
+    }
+  }
+  function syncNoteAcrossViews(note, fromKey) {
+    if (!current) return;
+    var spots = ensureSpots(note);
+    var src = spots[fromKey];
+    if (!src) return;
+    current.views.forEach(function (view) {
+      var key = viewKey(view);
+      if (key === fromKey) return;
+      if (note.group && syncGroup(current, view) !== note.group) return;
+      if (spots[key] && spots[key].manual) return;
+      var projected = projectSpot(current, fromKey, key, src.x, src.y);
+      if (projected) spots[key] = projected;
+    });
+  }
+  function addPin(point, viewIdx) {
     if (!current || !point) return;
+    var idx = typeof viewIdx === "number" ? viewIdx : viewIndex;
+    var view = current.views[idx];
+    var key = viewKey(view);
+    if (pendingPairId) {
+      var pending = findNote(pendingPairId);
+      if (pending) {
+        var spots = ensureSpots(pending);
+        if (spots[key] && spots[key].manual) return;
+        var sourceKey = Object.keys(spots).filter(function (k) { return spots[k] && spots[k].manual; })[0] || pending.key;
+        var source = spots[sourceKey];
+        placeSpot(pending, key, point, true);
+        if (source && sourceKey !== key) {
+          rememberPair(current.id, pending.group || syncGroup(current, view), sourceKey, key, source.x, source.y, point.x, point.y);
+        }
+        pendingPairId = "";
+        notesForMap(current.id).forEach(function (note) { syncNoteAcrossViews(note, key); });
+        selectedPin = pending.id;
+        saveStore();
+        refreshPins(false);
+        return;
+      }
+      pendingPairId = "";
+    }
     var cat = knownCat(pinCat) ? pinCat : "pallet";
     var note = {
       id: Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36),
-      key: viewKey(current.views[viewIndex]),
+      key: key,
+      group: syncGroup(current, view),
       x: Math.round(point.x * 10000) / 10000,
       y: Math.round(point.y * 10000) / 10000,
+      spots: {},
       cat: cat,
       text: ""
     };
+    placeSpot(note, key, point, true);
+    syncNoteAcrossViews(note, key);
     if (!store.notes[current.id]) store.notes[current.id] = [];
     store.notes[current.id].push(note);
     layerOn[cat] = true;
     selectedPin = note.id;
+    var pair = pairIndexFor(current, idx);
+    if (pair >= 0 && !spotOn(note, viewKey(current.views[pair]))) {
+      pendingPairId = note.id;
+      if (!compareOn) setCompare(true);
+    }
     saveStore();
     refreshPins(false);
   }
@@ -1041,25 +1337,95 @@
     var tools = document.getElementById("pin-tools");
     if (tools) tools.hidden = false;
     if (!hint) return;
-    if (!pinMode) {
-      hint.textContent = "当前要标的类型是「" + catLabel(pinCat) + "」。点「打标」后再点地图。换类型点下面彩色按钮，不要点上面那排显示开关。";
+    if (pendingPairId) {
+      hint.textContent = "这个标记还没同步。请在另一张图上点同一个位置。对上 3 处之后，后面的标记会自动出现在平面图和立体图上。";
       hint.hidden = false;
       return;
     }
-    hint.textContent = "打标中：点地图放置「" + catLabel(pinCat) + "」。想换发电机/窗/钩子等，先点下面类型按钮。拖动可微调，Delete 删除，Esc 退出。";
+    if (!pinMode) {
+      hint.textContent = "当前要标的类型是「" + catLabel(pinCat) + "」。点「打标」后再点地图。图标大小可在下面切换。";
+      hint.hidden = false;
+      return;
+    }
+    hint.textContent = "打标中：点地图放置「" + catLabel(pinCat) + "」。平面图和立体图会按同一位置同步。拖动可微调，Delete 删除，Esc 退出。";
     hint.hidden = false;
   }
   function setPinMode(on) {
     pinMode = on;
     var stage = document.getElementById("stage");
+    var stageBEl = document.getElementById("stage-b");
     var btn = document.getElementById("pin-mode");
     if (stage) stage.classList.toggle("marking", on);
+    if (stageBEl) stageBEl.classList.toggle("marking", on);
     if (btn) {
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       btn.textContent = on ? "退出打标" : "打标";
     }
     syncPinCatButtons();
     updatePinHint();
+  }
+  function setCompare(on) {
+    compareOn = !!on;
+    compareIndex = compareOn && current ? pairIndexFor(current, viewIndex) : -1;
+    var wrap = document.getElementById("stages");
+    var pane = document.getElementById("pane-b");
+    var btn = document.getElementById("compare-btn");
+    if (wrap) wrap.classList.toggle("is-compare", compareOn && compareIndex >= 0);
+    if (pane) pane.hidden = !(compareOn && compareIndex >= 0);
+    if (btn) {
+      btn.hidden = pairIndexFor(current, viewIndex) < 0;
+      btn.setAttribute("aria-pressed", compareOn && compareIndex >= 0 ? "true" : "false");
+      btn.textContent = compareOn && compareIndex >= 0 ? "关闭对照" : "对照平面/立体";
+    }
+    if (compareOn && compareIndex >= 0) loadCompareView();
+    requestAnimationFrame(function () {
+      fit();
+      if (compareOn && compareIndex >= 0) fitB();
+      if (!pendingPairId && compareOn && compareIndex >= 0 && current) {
+        var otherKey = viewKey(current.views[compareIndex]);
+        var waiting = notesForView().filter(function (note) { return !spotOn(note, otherKey); });
+        if (waiting.length) pendingPairId = (selectedPin && waiting.some(function (n) { return n.id === selectedPin; })) ? selectedPin : waiting[0].id;
+      }
+      refreshPins(false);
+    });
+  }
+  function loadCompareView() {
+    if (!current || compareIndex < 0) return;
+    var v = current.views[compareIndex];
+    var img = document.getElementById("shot-b");
+    var label = document.getElementById("label-b");
+    if (label) label.textContent = (v.set === "iso" ? "立体图 · " : "平面图 · ") + v.g + " · " + v.t;
+    if (!img) return;
+    img.alt = current.zh + " " + v.t;
+    if (img.getAttribute("data-src") !== v.src) {
+      img.setAttribute("data-src", v.src);
+      img.src = v.src;
+    }
+    if (img.complete && img.naturalWidth) fitB();
+  }
+  function fitB() {
+    var stage = document.getElementById("stage-b");
+    var img = document.getElementById("shot-b");
+    var world = document.getElementById("world-b");
+    if (!stage || !img || !world || !img.naturalWidth) return;
+    world.style.width = img.naturalWidth + "px";
+    world.style.height = img.naturalHeight + "px";
+    stageB.scale = Math.min(stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight);
+    stageB.panX = (stage.clientWidth - img.naturalWidth * stageB.scale) / 2;
+    stageB.panY = (stage.clientHeight - img.naturalHeight * stageB.scale) / 2;
+    world.style.transform = "translate3d(" + stageB.panX + "px," + stageB.panY + "px,0) scale(" + stageB.scale + ")";
+    world.style.setProperty("--inv", String(stageB.scale ? 1 / stageB.scale : 1));
+    world.style.visibility = "visible";
+  }
+  function eventToFracB(e) {
+    var world = document.getElementById("world-b");
+    if (!world) return null;
+    var rect = world.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var x = (e.clientX - rect.left) / rect.width;
+    var y = (e.clientY - rect.top) / rect.height;
+    if (x < 0 || y < 0 || x > 1 || y > 1) return null;
+    return { x: x, y: y };
   }
   function toggleFocusMode(force) {
     var next = typeof force === "boolean" ? force : !document.body.classList.contains("is-focus");
@@ -1170,6 +1536,16 @@
       });
     });
     paintCompass(v);
+    var labelA = document.getElementById("label-a");
+    if (labelA) labelA.textContent = (v.set === "iso" ? "立体图 · " : "平面图 · ") + v.g + " · " + v.t;
+    if (compareOn) {
+      compareIndex = pairIndexFor(current, viewIndex);
+      if (compareIndex < 0) setCompare(false);
+      else loadCompareView();
+    } else {
+      var compareBtn = document.getElementById("compare-btn");
+      if (compareBtn) compareBtn.hidden = pairIndexFor(current, viewIndex) < 0;
+    }
     refreshPins();
   }
 
@@ -1178,6 +1554,16 @@
     viewIndex = initialIndex(map);
     selectedPin = "";
     pinMode = false;
+    pendingPairId = "";
+    compareOn = false;
+    compareIndex = -1;
+    notesForMap(map.id).forEach(function (note) {
+      ensureSpots(note);
+      if (!note.group) {
+        var view = viewByKey(map, note.key);
+        if (view) note.group = syncGroup(map, view);
+      }
+    });
     clearGesture();
     closePopovers();
     setPageMode("detail");
@@ -1192,10 +1578,10 @@
     var from = map.zhFrom === "wiki" ? "中文来自 Wiki" : "中文是玩家常用叫法";
     var roleHtml = '<button type="button" data-role="all">全部</button><button type="button" data-role="survivor">逃生者视角</button><button type="button" data-role="killer">杀手视角</button>';
     var layerHtml = CATS.map(function (cat) {
-      return '<button type="button" data-layer="' + cat.id + '" data-cat="' + cat.id + '"><i class="swatch" data-cat="' + cat.id + '"></i>' + esc(cat.label) + "</button>";
+      return '<button type="button" data-layer="' + cat.id + '" data-cat="' + cat.id + '"><i class="pin-mini" data-cat="' + cat.id + '">' + pinIcon(cat.id) + "</i>" + esc(cat.label) + "</button>";
     }).join("");
     var pinCatHtml = CATS.map(function (cat) {
-      return '<button type="button" data-pin-cat="' + cat.id + '" data-cat="' + cat.id + '"><i class="swatch" data-cat="' + cat.id + '"></i>' + esc(cat.label) + "</button>";
+      return '<button type="button" data-pin-cat="' + cat.id + '" data-cat="' + cat.id + '"><i class="pin-mini" data-cat="' + cat.id + '">' + pinIcon(cat.id) + "</i>" + esc(cat.label) + "</button>";
     }).join("");
     browser.innerHTML =
       '<div class="detail"><div class="viewer">' +
@@ -1204,8 +1590,10 @@
       '<div class="layers" id="layers">' + layerHtml + "</div>" +
       '<p class="meta">上面那一排是显示/隐藏。自己打点：先选下面的类型，再点「打标」，最后点地图。</p>' +
       '<p class="pin-hint" id="pin-hint"></p>' +
-      '<div class="pin-tools" id="pin-tools"><p class="meta">标记类型（不是上面的显示开关）</p><div class="layers" id="pin-cats">' + pinCatHtml + "</div></div>" +
-      '<div class="stage" id="stage"><div id="world">' +
+      '<div class="pin-tools" id="pin-tools"><p class="meta">标记类型（不是上面的显示开关）</p><div class="layers" id="pin-cats">' + pinCatHtml + "</div>" +
+      '<div class="pin-size"><span class="meta">图标大小</span>' +
+      '<button type="button" data-pin-size="s">小</button><button type="button" data-pin-size="m">中</button><button type="button" data-pin-size="l">大</button></div></div>' +
+      '<div class="stages" id="stages"><div class="stage-wrap"><p class="stage-label" id="label-a"></p><div class="stage" id="stage"><div id="world">' +
       '<img id="shot" alt="" draggable="false">' +
       '<div id="pins"></div>' +
       '<div id="compass" hidden>' +
@@ -1214,10 +1602,13 @@
       '<span class="compass-tick" style="left:50%;top:97%">6</span>' +
       '<span class="compass-tick" style="left:3%;top:50%">9</span>' +
       "</div></div>" +
-      '<div class="mini" id="mini"><img id="mini-shot" alt="" draggable="false"><div id="mini-box"></div></div></div>' +
+      '<div class="mini" id="mini"><img id="mini-shot" alt="" draggable="false"><div id="mini-box"></div></div></div></div>' +
+      '<div class="stage-wrap" id="pane-b" hidden><p class="stage-label" id="label-b"></p><div class="stage" id="stage-b"><div id="world-b">' +
+      '<img id="shot-b" alt="" draggable="false"><div id="pins-b"></div></div></div></div></div>' +
       '<div class="viewer-bar"><button type="button" id="zin">放大</button><button type="button" id="zout">缩小</button><button type="button" id="zreset">复位</button>' +
       '<button type="button" id="focus-btn" aria-pressed="false" title="快捷键 F">专注看图</button>' +
       '<button type="button" id="pin-mode" aria-pressed="false">打标</button>' +
+      '<button type="button" id="compare-btn" aria-pressed="false">对照平面/立体</button>' +
       '<button type="button" id="compass-btn">12点刻度</button></div>' +
       '<p id="imgnote"></p><p class="meta" id="credit"></p></div>' +
       '<div class="side"><p><button type="button" id="back">返回</button></p>' +
@@ -1225,13 +1616,19 @@
       "<h2>" + esc(map.zh) + '</h2><p class="meta">' + esc(map.en) + "</p>" +
       '<div class="card-actions" id="detail-acts"></div>' +
       "<section><h2>分层</h2><div id=\"layer-cards\">" + guideHTML(map) + "</div></section>" +
-      '<section><h2>我的标记</h2><div id="pin-list"></div><p><button type="button" id="clear-pins" hidden>清空此视图标记</button></p></section>' +
+      '<section><h2>我的标记</h2><div id="pin-list"></div><p><button type="button" id="clear-pins" hidden>清空此图标记</button></p></section>' +
       "<section><h2>3 秒认图</h2><ul>" + map.spot.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></section>" +
       "<section><h2>必知</h2><ul>" + map.warn.map(function (s) { return "<li>" + esc(s) + "</li>"; }).join("") + "</ul></section>" +
       "<section><h2>祭品</h2><p>" + esc(offeringLine(map)) + "</p></section></div></div>";
     paintDetailActs();
     applyRole(role);
     setPinMode(false);
+    setPinSize(pinSize);
+    document.getElementById("pin-tools").addEventListener("click", function (e) {
+      var sizeBtn = e.target.closest("[data-pin-size]");
+      if (sizeBtn) setPinSize(sizeBtn.getAttribute("data-pin-size"));
+    });
+    document.getElementById("compare-btn").addEventListener("click", function () { setCompare(!compareOn); });
     document.getElementById("back").addEventListener("click", function () { location.hash = "#/"; });
     document.getElementById("roles").addEventListener("click", function (e) {
       var btn = e.target.closest("button");
@@ -1276,8 +1673,12 @@
         return;
       }
       resetClearConfirm();
-      var key = viewKey(current.views[viewIndex]);
-      var left = notesForMap(current.id).filter(function (note) { return note.key !== key; });
+      var group = syncGroup(current, current.views[viewIndex]);
+      var left = notesForMap(current.id).filter(function (note) {
+        if (note.group) return note.group !== group;
+        return note.key !== viewKey(current.views[viewIndex]);
+      });
+      pendingPairId = "";
       if (left.length) store.notes[current.id] = left;
       else delete store.notes[current.id];
       selectedPin = "";
@@ -1365,8 +1766,10 @@
       selectPin(id);
       var start = eventToFrac(e);
       if (!start) return;
-      var origX = note.x;
-      var origY = note.y;
+      var key = viewKey(current.views[viewIndex]);
+      var spot = spotOn(note, key) || { x: note.x, y: note.y };
+      var origX = spot.x;
+      var origY = spot.y;
       var moved = false;
       function move(ev) {
         if (ev.pointerId !== e.pointerId) return;
@@ -1375,8 +1778,7 @@
         var nx = clamp01(origX + (point.x - start.x));
         var ny = clamp01(origY + (point.y - start.y));
         if (Math.abs(nx - origX) + Math.abs(ny - origY) > 0.002) moved = true;
-        note.x = nx;
-        note.y = ny;
+        placeSpot(note, key, { x: nx, y: ny }, true);
         btn.style.left = (nx * 100) + "%";
         btn.style.top = (ny * 100) + "%";
       }
@@ -1386,9 +1788,9 @@
         document.removeEventListener("pointerup", up);
         document.removeEventListener("pointercancel", up);
         if (moved) {
-          note.x = Math.round(note.x * 10000) / 10000;
-          note.y = Math.round(note.y * 10000) / 10000;
+          syncNoteAcrossViews(note, key);
           saveStore();
+          refreshPins(false);
         }
       }
       try { btn.setPointerCapture(e.pointerId); } catch (err) {}
@@ -1416,6 +1818,63 @@
       mini.addEventListener("pointerup", up);
       mini.addEventListener("pointercancel", up);
     });
+    var imgB = document.getElementById("shot-b");
+    if (imgB) imgB.addEventListener("load", fitB);
+    var stageBel = document.getElementById("stage-b");
+    if (stageBel) {
+      stageBel.addEventListener("pointerup", function (e) {
+        if (e.target.closest(".pin")) return;
+        if ((pinMode || pendingPairId) && compareIndex >= 0) {
+          var placedB = eventToFracB(e);
+          if (placedB) addPin(placedB, compareIndex);
+        }
+      });
+    }
+    var pinsB = document.getElementById("pins-b");
+    if (pinsB) {
+      pinsB.addEventListener("pointerdown", function (e) {
+        var btn = e.target.closest(".pin");
+        if (!btn || compareIndex < 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        var id = btn.getAttribute("data-id");
+        var note = findNote(id);
+        if (!note) return;
+        selectPin(id);
+        var start = eventToFracB(e);
+        if (!start) return;
+        var key = viewKey(current.views[compareIndex]);
+        var spot = spotOn(note, key);
+        if (!spot) return;
+        var origX = spot.x;
+        var origY = spot.y;
+        var moved = false;
+        function move(ev) {
+          if (ev.pointerId !== e.pointerId) return;
+          var point = eventToFracB(ev);
+          if (!point) return;
+          var nx = clamp01(origX + (point.x - start.x));
+          var ny = clamp01(origY + (point.y - start.y));
+          if (Math.abs(nx - origX) + Math.abs(ny - origY) > 0.002) moved = true;
+          placeSpot(note, key, { x: nx, y: ny }, true);
+          btn.style.left = (nx * 100) + "%";
+          btn.style.top = (ny * 100) + "%";
+        }
+        function up(ev) {
+          if (ev.pointerId !== e.pointerId) return;
+          document.removeEventListener("pointermove", move);
+          document.removeEventListener("pointerup", up);
+          document.removeEventListener("pointercancel", up);
+          if (moved) {
+            saveStore();
+            refreshPins(false);
+          }
+        }
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", up);
+        document.addEventListener("pointercancel", up);
+      });
+    }
     showView();
     syncHead();
   }
@@ -1432,7 +1891,11 @@
       var p = Array.from(pointers.values())[0];
       drag = { x: p.x, y: p.y, panX: panX, panY: panY };
     }
-    if (wasClick && pinMode && pointers.size === 0) addPin(eventToFrac(e));
+    if (wasClick && pointers.size === 0 && (pinMode || pendingPairId)) {
+      var placed = eventToFrac(e);
+      if (placed) addPin(placed, viewIndex);
+      else updatePinHint();
+    }
     if (g && g.id === e.pointerId) gesture = null;
   }
 
@@ -1745,7 +2208,7 @@
     var list = [
       "index.html", "css/app.css", "css/tactics.css",
       "js/app.js", "js/data.js", "js/data-killers.js", "js/data-survivors.js",
-      "js/data-perks.js", "js/data-synergy.js", "js/tactics.js", "js/qrcode.js",
+      "js/data-perks.js", "js/data-synergy.js", "js/qte.js", "js/tactics.js", "js/qrcode.js",
       "manifest.webmanifest", "assets/icon-192.png", "assets/icon-512.png"
     ];
     DBD.maps.forEach(function (map) {

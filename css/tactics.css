@@ -512,13 +512,76 @@ body.is-tactics .tools {
   gap: 5px;
 }
 
-/* 二期 QTE 预告卡片 */
+/* QTE 练习台 */
 .qte-preview {
-  max-width: 760px;
+  max-width: 980px;
   margin: 12px auto;
   background: var(--panel);
   border: 1px solid var(--line);
   padding: 18px;
+}
+.qte-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.qte-dial-wrap {
+  background: #0c0b0a;
+  border: 1px solid var(--line);
+  padding: 12px;
+  text-align: center;
+}
+.qte-dial-wrap canvas {
+  width: min(100%, 320px);
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  touch-action: none;
+}
+.qte-hit {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 10px;
+  font-size: 18px;
+}
+.qte-result {
+  min-height: 1.4em;
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+.qte-result.is-great { color: #d7f0c8; }
+.qte-result.is-good { color: #f3ece7; }
+.qte-result.is-miss { color: #f0a0a0; }
+.qte-mods {
+  display: grid;
+  gap: 8px;
+}
+.qte-mod {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 8px;
+  align-items: center;
+  background: var(--panel-3);
+  border: 1px solid var(--line-soft);
+  padding: 8px;
+}
+.qte-mod small { display: block; color: var(--muted); }
+.qte-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.qte-stat {
+  background: var(--panel-3);
+  border: 1px solid var(--line-soft);
+  padding: 8px;
+}
+.qte-stat b { display: block; font-size: 18px; }
+@media (max-width: 760px) {
+  .qte-layout { grid-template-columns: 1fr; }
+  .qte-hit { min-height: 64px; }
 }
 .qte-mod-grid {
   display: grid;
