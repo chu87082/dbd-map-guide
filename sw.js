@@ -1,4 +1,4 @@
-var CACHE = "dbd-guide-v5";
+var CACHE = "dbd-guide-v6";
 
 self.addEventListener("install", function (event) {
   event.waitUntil(
@@ -13,6 +13,7 @@ self.addEventListener("install", function (event) {
         "js/data-survivors.js",
         "js/data-perks.js",
         "js/data-synergy.js",
+        "js/qte.js",
         "js/tactics.js",
         "js/qrcode.js",
         "manifest.webmanifest"

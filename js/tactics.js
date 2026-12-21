@@ -885,7 +885,7 @@
     var h = '<div class="tac-panel" id="tac-inspector">';
     h += '<h3><span>🔗 技能联动检查器</span><span class="tac-group">' +
       '<span class="tac-tag is-accent">' + SIDE_LABEL[p.side] + '</span>' +
-      (p.qte ? '<span class="tac-tag is-warn">⚡ QTE Phase-2</span>' : '') +
+      (p.qte ? '<span class="tac-tag is-warn">⚡ QTE</span>' : '') +
       (p.exhaustion ? '<span class="tac-tag is-bad">疲劳</span>' : '') +
       '</span></h3>';
     h += '<div class="char-name">' + esc(p.zh || p.en || p.id) + ' <span class="char-en">' + esc(p.en || "") + '</span></div>';
@@ -896,7 +896,7 @@
     h += '<p class="perk-desc">' + esc(p.desc || "暂无说明。") + '</p>';
     h += '<div class="tac-group" style="margin:8px 0 4px">' +
       '<button type="button" class="btn-xs btn-primary" data-act="add-loadout" data-perk="' + esc(p.id) + '">+ 塞进当前配装</button>' +
-      (p.qte ? '<button type="button" class="btn-xs" data-act="goto-qte" title="看看二期 QTE 练习台会怎么玩">⚡ QTE 预告</button>' : '') +
+      (p.qte ? '<button type="button" class="btn-xs" data-act="goto-qte" data-perk="' + esc(p.id) + '" title="带此配置去练习台试手感">⚡ 带此配置试手感</button>' : '') +
       '</div>';
 
     /* ⚡ 黄金联动 */
@@ -1368,13 +1368,13 @@
       (nicks.length ? ' · ' + esc(nicks.join(" / ")) : '') + '</p>';
     if (tags.length || p.qte) {
       h += '<div class="tac-group" style="margin:4px 0">' +
-        (p.qte ? '<span class="tac-tag is-warn">⚡ QTE Phase-2</span>' : '') +
+        (p.qte ? '<span class="tac-tag is-warn">⚡ QTE</span>' : '') +
         tags.map(function (t) { return '<span class="tac-tag">' + esc(t) + '</span>'; }).join("") + '</div>';
     }
     h += '<p class="perk-desc">' + esc(p.desc || "暂无说明。") + '</p>';
     h += '<div class="tac-group" style="margin:6px 0 4px">' +
       '<button type="button" class="btn-xs btn-primary" data-act="add-loadout" data-perk="' + esc(p.id) + '">+ 塞进配装盘</button>' +
-      (p.qte ? '<button type="button" class="btn-xs" data-act="goto-qte">⚡ QTE 预告</button>' : '') +
+      (p.qte ? '<button type="button" class="btn-xs" data-act="goto-qte" data-perk="' + esc(p.id) + '">⚡ 带此配置试手感</button>' : '') +
       '</div>';
 
     var syns = synergiesFor(p);
@@ -1779,9 +1779,20 @@
     return h;
   }
 
+  function qtePerkFromHash() {
+    var hash = location.hash || "";
+    var q = hash.split("?")[1] || "";
+    var m = /(?:^|&)perk=([^&]+)/.exec(q);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
   function paintQte() {
     if (!activeRoot) return;
     ensureIndex();
+    if (window.DBD_QTE && typeof window.DBD_QTE.mount === "function") {
+      window.DBD_QTE.mount(activeRoot, qtePerkFromHash());
+      return;
+    }
     activeRoot.innerHTML = qteHtml();
   }
 
@@ -2104,7 +2115,8 @@
         break;
       }
       case "goto-qte": {
-        navigate("#/qte");
+        var perkId = val("data-perk");
+        navigate(perkId ? ("#/qte?perk=" + encodeURIComponent(perkId)) : "#/qte");
         break;
       }
       case "qte-to-roster": {
@@ -2274,6 +2286,9 @@
     var root = rootEl || document.getElementById("tactics-root");
     if (!root) return false;
     var name = normalizeRoute(routeName);
+    if (state.route === "qte" && name !== "qte" && window.DBD_QTE && typeof window.DBD_QTE.unmount === "function") {
+      window.DBD_QTE.unmount();
+    }
     activeRoot = root;
     bindRoot(root);
     state.route = name;
